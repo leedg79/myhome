@@ -85,6 +85,7 @@ textarea{min-height:76px;resize:vertical}
 .slot.off{opacity:.55}
 .slot .hd{display:flex;align-items:center;gap:10px}
 .slot .hd b{flex:1;font-weight:700}
+.times{display:grid;gap:8px}.trow{display:grid;grid-template-columns:2.2em minmax(0,1fr) auto minmax(0,1fr);gap:8px;align-items:center}.tday{font-weight:700;text-align:center}.tin{text-align:center;font-variant-numeric:tabular-nums;letter-spacing:.02em}
 .pay{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:var(--sf2);border-radius:10px;padding:8px 12px}
 .pay label{display:flex;align-items:center;gap:8px;font-weight:600;font-size:15px}
 input[type=checkbox]{width:22px;height:22px;min-height:0;accent-color:var(--brand);margin:0}
@@ -177,6 +178,7 @@ const mkKid=(name,color)=>({name,color,dismiss:{1:'',2:'',3:'',4:'',5:''},after:
 const fresh=()=>({v:1,chores:{items:DEF.map((r,i)=>({id:'c'+i,group:r[0],name:r[1],n:r[2],u:r[3],mx:r[4]||0,memo:r[5]||'',kind:r[6]||'',hist:[]})),laundry:[]},kids:[mkKid('윤서','#7a5cc0'),mkKid('윤우','#2f6fb0')],ts:0});
 let S;try{S=JSON.parse(localStorage.getItem(KEY)||'null')}catch(e){}
 if(!S||!S.chores)S=fresh();
+
 function save(){S.ts=Date.now();try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){toast('저장 실패: 브라우저 저장 공간을 확인해 주세요')}}
 
 /* ---------- 가사 계산 ---------- */
@@ -192,12 +194,26 @@ const pending=()=>S.chores.laundry.filter(r=>!r.picked).sort((a,b)=>(a.pickup||'
 
 /* ---------- 아이 계산 ---------- */
 const curMonth=()=>today().slice(0,7);
-function pay(s){if(!s.active||!s.payDay)return null;const m=curMonth(),[y,mo]=m.split('-').map(Number),last=new Date(y,mo,0).getDate(),due=m+'-'+pad(Math.min(+s.payDay,last)),t=today();
-  if(s.paid&&s.paid[m])return{k:'paid',t:'납입 완료',due};if(t>due)return{k:'late',t:'미납 · '+dd(t,due)+'일 지남',due};const n=dd(due,t);return{k:n<=7?'soon':'wait',t:n===0?'오늘 납입':'납입 D-'+n,due}}
+const monthDue=(y,m,day)=>{const d=new Date(y,m,1),last=new Date(d.getFullYear(),d.getMonth()+1,0).getDate();d.setDate(Math.min(+day,last));return ymd(d)};
+function dues(s){const t=today();
+  if(s.payMode==='weeks'){if(!s.anchor)return null;const per=Math.max(1,+s.weeks||4)*7,k=Math.floor(dd(t,s.anchor)/per);return{prev:k>=0?addUnit(s.anchor,k*per,'d'):null,next:addUnit(s.anchor,(k+1)*per,'d')}}
+  if(!s.payDay)return null;const n=new Date(),cur=monthDue(n.getFullYear(),n.getMonth(),s.payDay);
+  return cur<=t?{prev:cur,next:monthDue(n.getFullYear(),n.getMonth()+1,s.payDay)}:{prev:monthDue(n.getFullYear(),n.getMonth()-1,s.payDay),next:cur}}
+function pay(s){if(!s.active)return null;const r=dues(s);if(!r)return null;const t=today(),pd=s.paid||{},n=dd(r.next,t);
+  if(r.prev&&!pd[r.prev]&&r.prev>=(s.since||'')){return r.prev===t?{k:'soon',t:'오늘 납입',due:r.prev}:{k:'late',t:'미납 · '+dd(t,r.prev)+'일 지남',due:r.prev}}
+  if(pd[r.next])return{k:'paid',t:'납입 완료',due:r.next};
+  if(r.prev&&pd[r.prev]&&n>7)return{k:'paid',t:'납입 완료 · 다음 '+md(r.next),due:r.prev};
+  return{k:n<=7?'soon':'wait',t:n===0?'오늘 납입':'납입 D-'+n,due:r.next}}
+const payRule=s=>s.payMode==='weeks'?((+s.weeks||4)+'주마다'):(s.payDay?'매월 '+s.payDay+'일':'');
+function normTime(v){v=String(v??'').trim();if(!v)return '';let h,mi;const m=v.match(/^(\d{1,2})\s*[:.\s시]\s*(\d{1,2})\s*분?$/);
+  if(m){h=+m[1];mi=+m[2]}else{const d=v.replace(/\D/g,'');if(d.length===3){h=+d[0];mi=+d.slice(1)}else if(d.length===4){h=+d.slice(0,2);mi=+d.slice(2)}else if(d.length&&d.length<=2){h=+d;mi=0}else return null}
+  return h>23||mi>59?null:pad(h)+':'+pad(mi)}
+const tIn=(attrs,val)=>`<input type="text" class="tin" inputmode="numeric" maxlength="5" autocomplete="off" placeholder="00:00" value="${esc(val)}" ${attrs}>`;
+const tOf=(s,d)=>{const x=s.times?.[d];return x&&x.s&&x.e?x:null};
 const slotsOf=k=>[...k.after.map(s=>({...s,kind:'after'})),...k.aca.map(s=>({...s,kind:'aca'}))];
 const unpaid=k=>slotsOf(k).map(s=>({s,p:pay(s)})).filter(x=>x.p&&(x.p.k==='late'||x.p.k==='soon'));
 function dayPlan(k,wd){const out=[];if(k.dismiss[wd])out.push({t:k.dismiss[wd],name:'하교',kind:'dis'});
-  for(const s of slotsOf(k))if(s.active&&s.start&&s.days?.includes(wd))out.push({t:s.start,e:s.end,name:s.name||(s.kind==='after'?'방과후':'학원'),kind:s.kind});
+  for(const s of slotsOf(k)){const x=s.active&&s.days?.includes(wd)&&tOf(s,wd);if(x)out.push({t:x.s,e:x.e,name:s.name||(s.kind==='after'?'방과후':'학원'),kind:s.kind})}
   return out.sort((a,b)=>a.t.localeCompare(b.t))}
 const upEvents=k=>k.events.filter(e=>e.date>=today()).sort((a,b)=>(a.date+(a.time||'')).localeCompare(b.date+(b.time||'')));
 
@@ -283,17 +299,17 @@ function bindChoreForm(id){const f=id?document.querySelector(`[data-edit-form="$
 
 /* ---------- 아이 ---------- */
 function timetable(k){
-  const slots=slotsOf(k).filter(s=>s.active&&s.start&&s.end&&s.days?.length);
-  const days=[1,2,3,4,5];if(slots.some(s=>s.days.includes(6)))days.push(6);if(slots.some(s=>s.days.includes(0)))days.push(0);
-  const ts=[];for(const s of slots){ts.push(toMin(s.start),toMin(s.end))}for(const d of [1,2,3,4,5])if(k.dismiss[d])ts.push(toMin(k.dismiss[d]));
+  const slots=slotsOf(k).filter(s=>s.active&&s.days?.some(d=>tOf(s,d)));
+  const days=[1,2,3,4,5];if(slots.some(s=>tOf(s,6)&&s.days.includes(6)))days.push(6);if(slots.some(s=>tOf(s,0)&&s.days.includes(0)))days.push(0);
+  const ts=[];for(const s of slots)for(const d of s.days){const x=tOf(s,d);if(x)ts.push(toMin(x.s),toMin(x.e))}for(const d of [1,2,3,4,5])if(k.dismiss[d])ts.push(toMin(k.dismiss[d]));
   if(!ts.length)return `<div class="empty">학교·방과후·학원·과외 탭에서 시간을 입력하면 시간표가 채워짐</div>`;
   let lo=Math.floor(Math.min(...ts)/60)*60,hi=Math.ceil(Math.max(...ts)/60)*60;if(hi-lo<240)hi=lo+240;
   const PX=1.05,H=(hi-lo)*PX,wd=new Date().getDay();
   let h=`<div class="tt" style="--n:${days.length};--hr:${60*PX}px"><div></div>${days.map(d=>`<div class="dh${d===wd?' today':''}">${WD[d]}</div>`).join('')}<div class="ax" style="height:${H}px">${Array.from({length:(hi-lo)/60+1},(_,i)=>`<span style="top:${i*60*PX}px">${(lo/60+i)}시</span>`).join('')}</div>`;
-  for(const d of days){const bl=slots.filter(s=>s.days.includes(d)).map(s=>({s,a:toMin(s.start),b:Math.max(toMin(s.end),toMin(s.start)+20)})).sort((x,y)=>x.a-y.a);
+  for(const d of days){const bl=slots.filter(s=>s.days.includes(d)&&tOf(s,d)).map(s=>{const x=tOf(s,d);return{s,x,a:toMin(x.s),b:Math.max(toMin(x.e),toMin(x.s)+20)}}).sort((x,y)=>x.a-y.a);
     const lanes=[];for(const x of bl){let i=lanes.findIndex(e=>e<=x.a);if(i<0){i=lanes.length;lanes.push(0)}lanes[i]=x.b;x.l=i}
     const n=Math.max(1,lanes.length);
-    h+=`<div class="col${d===wd?' today':''}" style="height:${H}px">${k.dismiss[d]?`<div class="dm" style="top:${(toMin(k.dismiss[d])-lo)*PX}px"><span>하교 ${esc(k.dismiss[d])}</span></div>`:''}${bl.map(x=>`<div class="bl" style="top:${(x.a-lo)*PX}px;height:${(x.b-x.a)*PX-2}px;left:${x.l*100/n}%;width:calc(${100/n}% - 2px);background:${x.s.kind==='after'?`color-mix(in srgb,${esc(k.color)} 62%,#fff)`:esc(k.color)}"><b>${esc(x.s.name||'(이름 없음)')}</b>${(x.b-x.a)>=45?`<span>${esc(x.s.start)}</span><span>~${esc(x.s.end)}</span>`:''}</div>`).join('')}</div>`}
+    h+=`<div class="col${d===wd?' today':''}" style="height:${H}px">${k.dismiss[d]?`<div class="dm" style="top:${(toMin(k.dismiss[d])-lo)*PX}px"><span>하교 ${esc(k.dismiss[d])}</span></div>`:''}${bl.map(x=>`<div class="bl" style="top:${(x.a-lo)*PX}px;height:${(x.b-x.a)*PX-2}px;left:${x.l*100/n}%;width:calc(${100/n}% - 2px);background:${x.s.kind==='after'?`color-mix(in srgb,${esc(k.color)} 62%,#fff)`:esc(k.color)}"><b>${esc(x.s.name||'(이름 없음)')}</b>${(x.b-x.a)>=45?`<span>${esc(x.x.s)}</span><span>~${esc(x.x.e)}</span>`:''}</div>`).join('')}</div>`}
   return h+`</div><div class="legend"><span><i style="background:color-mix(in srgb,${esc(k.color)} 62%,#fff)"></i>방과후교실</span><span><i style="background:${esc(k.color)}"></i>학원·과외</span><span><i style="background:var(--ink);height:2px;vertical-align:3px"></i>하교</span></div>`}
 const NOTES=[['school','학교 공무 처리 (돌봄·방과후 신청·납입 등)'],['study','숙제·수행평가'],['health','병원·정기검진'],['etc','기타 메모']];
 const EVT=['방학','개학','학부모 면담','기타 중요사항'];
@@ -301,10 +317,11 @@ function slotCard(k,kind,s,i){const p=pay(s),aca=kind==='aca';
   return `<div class="card slot${s.active?'':' off'}" data-slot="${kind}:${i}"><div class="hd"><b>${esc(s.name||(aca?'학원·과외 ':'방과후 ')+(i+1))}</b><span class="meta">${s.active?'사용 중':'중지'}</span><button class="sw" type="button" role="switch" aria-checked="${!!s.active}" data-act="toggle" aria-label="사용 여부"></button></div>
   <div class="grid"><label class="f full">${aca?'명칭':'이름'}<input data-f="name" value="${esc(s.name)}" placeholder="${aca?'예: ○○수학학원':'예: 방송댄스'}"></label>
   <div class="full"><div class="meta" style="margin-bottom:6px">요일</div><div class="days">${[1,2,3,4,5,6,0].map(d=>`<button type="button" class="dchip" data-day="${d}" aria-pressed="${!!s.days?.includes(d)}">${WD[d]}</button>`).join('')}</div></div>
-  <label class="f">시작<input type="time" data-f="start" value="${esc(s.start)}"></label><label class="f">${aca?'종료':'종료'}<input type="time" data-f="end" value="${esc(s.end)}"></label>
+  ${s.days?.length?`<div class="full times"><div class="meta" style="margin-bottom:6px">요일별 시간 (예: 1530 → 15:30)</div>${[1,2,3,4,5,6,0].filter(d=>s.days.includes(d)).map(d=>`<div class="trow"><span class="tday">${WD[d]}</span>${tIn(`data-tt="${d}:s" aria-label="${WD[d]}요일 시작"`,s.times?.[d]?.s)}<span class="meta">~</span>${tIn(`data-tt="${d}:e" aria-label="${WD[d]}요일 종료"`,s.times?.[d]?.e)}</div>`).join('')}${s.days.length>1?`<button class="btn sm ghost" type="button" data-act="copyt" style="justify-self:start">첫 요일 시간을 모든 요일에 적용</button>`:''}</div>`:''}
   ${aca?`<label class="f full">선생님 연락처<div style="display:flex;gap:6px"><input type="tel" data-f="tel" value="${esc(s.tel)}" placeholder="010-0000-0000" style="flex:1">${s.tel?`<a class="ib" href="tel:${esc(String(s.tel).replace(/[^\d+]/g,''))}" aria-label="전화 걸기" style="width:44px;height:44px">${ic('phone')}</a>`:''}</div></label>`:''}
-  <label class="f">수업료(원)<input type="number" data-f="fee" inputmode="numeric" min="0" step="1000" value="${esc(s.fee)}"></label><label class="f">납입일(매월)<input type="number" data-f="payDay" inputmode="numeric" min="1" max="31" value="${esc(s.payDay)}" placeholder="예: 25"></label>
-  <div class="pay full"><label><input type="checkbox" data-act="paid"${s.paid?.[curMonth()]?' checked':''}> ${+curMonth().slice(5)}월 납입</label>${p?`<span class="st ${p.k==='paid'?'l0':p.k==='late'?'l3':p.k==='soon'?'l2':''}">${esc(p.t)}</span>`:'<span class="meta">납입일을 넣으면 매달 확인 표시됨</span>'}</div>
+  <label class="f">수업료(원)<input type="number" data-f="fee" inputmode="numeric" min="0" step="1000" value="${esc(s.fee)}"></label><label class="f">납입 방식<select data-f="payMode"><option value="month"${s.payMode!=='weeks'?' selected':''}>매월 같은 날</option><option value="weeks"${s.payMode==='weeks'?' selected':''}>몇 주마다</option></select></label>
+  ${s.payMode==='weeks'?`<label class="f">주기(주)<input type="number" data-f="weeks" inputmode="numeric" min="1" max="12" value="${esc(s.weeks||4)}"></label><label class="f">기준 납입일<input type="date" data-f="anchor" value="${esc(s.anchor)}"></label><div class="full meta" style="margin-top:-6px">최근에 낸 날이나 다음에 낼 날 하나를 넣으면 그 날부터 주기대로 계산됨</div>`:`<label class="f">납입일(매월)<input type="number" data-f="payDay" inputmode="numeric" min="1" max="31" value="${esc(s.payDay)}" placeholder="예: 25"></label>`}
+  <div class="pay full">${p?`<label><input type="checkbox" data-act="paid" data-due="${esc(p.due)}"${s.paid?.[p.due]?' checked':''}> ${esc(md(p.due))} 납입분</label><span class="st ${p.k==='paid'?'l0':p.k==='late'?'l3':p.k==='soon'?'l2':''}">${esc(p.t)}</span>`:`<span class="meta">${s.active?'납입일을 넣으면 납입 확인이 표시됨':'중지된 항목은 납입 확인에서 빠짐'}</span>`}</div>
   <label class="f full">메모<textarea data-f="memo" rows="2">${esc(s.memo)}</textarea></label></div>
   <div class="acts"><button class="btn sm danger" type="button" data-act="del">${ic('trash')}삭제</button></div></div>`}
 function kid(el,ki){const k=S.kids[ki];if(!k){location.hash='home';return}const v=V.kid[ki]=V.kid[ki]||{tab:'tt'};
@@ -312,10 +329,10 @@ function kid(el,ki){const k=S.kids[ki];if(!k){location.hash='home';return}const 
   if(v.tab==='tt'){const u=unpaid(k),ev=upEvents(k).slice(0,4),t=today();
     h+=`<div class="card">${timetable(k)}</div>`;
     const tot=slotsOf(k).filter(s=>s.active&&s.fee).reduce((a,s)=>a+(+s.fee),0);
-    h+=`<h2 class="sec">납입 확인<span>월 합계 ${won(tot)||'0원'}</span></h2><div class="card rows">${u.length?u.map(x=>`<div class="lnd"><div><b>${esc(x.s.name||'이름 없음')}</b><div class="meta">${x.s.kind==='after'?'방과후':'학원·과외'} · ${esc(won(x.s.fee)||'금액 미입력')} · 납입일 ${esc(md(x.p.due))}</div></div><span class="st ${x.p.k==='late'?'l3':'l2'}">${esc(x.p.t)}</span></div>`).join(''):'<div class="empty">확인할 납입 없음</div>'}</div>`;
+    h+=`<h2 class="sec">납입 확인<span>회당 수업료 합계 ${won(tot)||'0원'}</span></h2><div class="card rows">${u.length?u.map(x=>`<div class="lnd"><div><b>${esc(x.s.name||'이름 없음')}</b><div class="meta">${x.s.kind==='after'?'방과후':'학원·과외'} · ${esc(won(x.s.fee)||'금액 미입력')} · ${esc(payRule(x.s))} · 납입일 ${esc(md(x.p.due))}</div></div><span class="st ${x.p.k==='late'?'l3':'l2'}">${esc(x.p.t)}</span></div>`).join(''):'<div class="empty">확인할 납입 없음</div>'}</div>`;
     h+=`<h2 class="sec">다가오는 학교 일정</h2><div class="card rows">${ev.length?ev.map(e=>`<div class="lnd"><div><b>${esc(e.type)}${e.memo?' · '+esc(e.memo):''}</b><div class="meta">${esc(fmtDay(e.date))}${e.time?' '+esc(e.time):''}</div></div><span class="st ${dd(e.date,t)<=3?'l2':'l0'}">${dd(e.date,t)===0?'오늘':'D-'+dd(e.date,t)}</span></div>`).join(''):'<div class="empty">등록된 일정 없음</div>'}</div>`}
-  else if(v.tab==='school'){h+=`<h2 class="sec">요일별 하교 시간</h2><div class="card form grid" id="dis">${[1,2,3,4,5].map(d=>`<label class="f">${WD[d]}요일<input type="time" data-d="${d}" value="${esc(k.dismiss[d])}"></label>`).join('')}</div>`;
-    h+=`<h2 class="sec">주요 행사</h2><form class="card form grid" id="evf"><label class="f">종류<select name="type">${EVT.map(x=>`<option>${x}</option>`).join('')}</select></label><label class="f">날짜<input type="date" name="date" required></label><label class="f">시간(선택)<input type="time" name="time"></label><label class="f full">내용<input name="memo" placeholder="예: 1학기 상담, 겨울방학식"></label><div class="acts full"><button class="btn pri" type="submit">${ic('plus')}행사 추가</button></div></form>`;
+  else if(v.tab==='school'){h+=`<h2 class="sec">요일별 하교 시간</h2><div class="card form grid" id="dis">${[1,2,3,4,5].map(d=>`<label class="f">${WD[d]}요일${tIn(`data-d="${d}"`,k.dismiss[d])}</label>`).join('')}</div>`;
+    h+=`<h2 class="sec">주요 행사</h2><form class="card form grid" id="evf"><label class="f">종류<select name="type">${EVT.map(x=>`<option>${x}</option>`).join('')}</select></label><label class="f">날짜<input type="date" name="date" required></label><label class="f">시간(선택)${tIn('name="time"','')}</label><label class="f full">내용<input name="memo" placeholder="예: 1학기 상담, 겨울방학식"></label><div class="acts full"><button class="btn pri" type="submit">${ic('plus')}행사 추가</button></div></form>`;
     const all=k.events.slice().sort((a,b)=>(a.date+(a.time||'')).localeCompare(b.date+(b.time||''))),up=all.filter(e=>e.date>=today()),past=all.filter(e=>e.date<today()).reverse();
     const er=e=>`<div class="row"><div><b>${esc(e.type)}${e.memo?' · '+esc(e.memo):''}</b><div class="meta">${esc(fmtDay(e.date))}${e.time?' '+esc(e.time):''}</div></div><span></span><div class="acts2"><button class="ib" type="button" data-edel="${esc(e.id)}" aria-label="삭제">${ic('trash')}</button></div></div>`;
     h+=`<div class="card rows" style="margin-top:12px">${up.length?up.map(er).join(''):'<div class="empty">예정된 행사 없음</div>'}</div>${past.length?`<details style="margin-top:12px"><summary class="meta" style="min-height:44px;display:flex;align-items:center">지난 행사 ${past.length}건</summary><div class="card rows">${past.map(er).join('')}</div></details>`:''}`}
@@ -324,17 +341,19 @@ function kid(el,ki){const k=S.kids[ki];if(!k){location.hash='home';return}const 
   else h+=`<div style="display:grid;gap:12px">${NOTES.map(([key,l])=>`<label class="card form f">${esc(l)}<textarea data-note="${key}" rows="4">${esc(k.notes[key])}</textarea></label>`).join('')}</div>`;
   el.innerHTML=h;
   const d=$('#dis');if(d)d.onchange=e=>{const i=e.target.closest('[data-d]');if(i){k.dismiss[i.dataset.d]=i.value;save();toast('저장함')}};
-  const ef=$('#evf');if(ef)ef.onsubmit=e=>{e.preventDefault();const f=new FormData(ef);k.events.push({id:uid(),type:f.get('type'),date:f.get('date'),time:f.get('time'),memo:f.get('memo').trim()});save();route();toast('행사를 추가함')};
-  const sa=$('#sadd');if(sa)sa.onclick=()=>{k[v.tab].push({id:uid(),active:true,name:'',days:[],start:'',end:'',tel:'',fee:'',payDay:'',paid:{},memo:''});save();route();setTimeout(()=>{const c=el.querySelectorAll('.slot');c[c.length-1]?.querySelector('input')?.focus()},50)};
+  const ef=$('#evf');if(ef)ef.onsubmit=e=>{e.preventDefault();const f=new FormData(ef);const tm=normTime(f.get('time'));if(tm===null){toast('시간은 00:00 형식으로 입력해 주세요');return}k.events.push({id:uid(),type:f.get('type'),date:f.get('date'),time:tm,memo:f.get('memo').trim()});save();route();toast('행사를 추가함')};
+  const sa=$('#sadd');if(sa)sa.onclick=()=>{k[v.tab].push({id:uid(),active:true,name:'',days:[],times:{},tel:'',fee:'',payMode:'month',payDay:'',weeks:4,anchor:'',paid:{},since:'',memo:''});save();route();setTimeout(()=>{const c=el.querySelectorAll('.slot');c[c.length-1]?.querySelector('input')?.focus()},50)};
   el.onchange=e=>{const t=e.target,c=t.closest('[data-slot]');
     if(t.dataset.note){k.notes[t.dataset.note]=t.value;save();toast('메모 저장함');return}
     if(!c)return;const [kind,i]=c.dataset.slot.split(':'),s=k[kind][+i];
-    if(t.dataset.f){s[t.dataset.f]=t.dataset.f==='name'||t.dataset.f==='memo'||t.dataset.f==='tel'?t.value.trim():t.value;save();if(['name','fee','payDay','tel'].includes(t.dataset.f))route();else toast('저장함')}
-    else if(t.dataset.act==='paid'){s.paid=s.paid||{};if(t.checked)s.paid[curMonth()]=today();else delete s.paid[curMonth()];save();route()}};
+    if(t.dataset.tt){const [d,w]=t.dataset.tt.split(':');s.times=s.times||{};s.times[d]=s.times[d]||{s:'',e:''};s.times[d][w]=t.value;save();toast('저장함')}
+    else if(t.dataset.f){const f=t.dataset.f;s[f]=['name','memo','tel'].includes(f)?t.value.trim():t.value;if(['payMode','payDay','weeks','anchor'].includes(f))s.since=addUnit(today(),-7,'d');save();if(['name','fee','payDay','tel','payMode','weeks','anchor'].includes(f))route();else toast('저장함')}
+    else if(t.dataset.act==='paid'){s.paid=s.paid||{};const due=t.dataset.due;if(t.checked)s.paid[due]=today();else delete s.paid[due];save();route()}};
   el.onclick=e=>{const b=e.target.closest('button');if(!b)return;
     if(b.dataset.edel){if(!b.dataset.armed){b.dataset.armed=1;b.style.color='var(--red)';toast('한 번 더 누르면 삭제');return}k.events=k.events.filter(x=>x.id!==b.dataset.edel);save();route();return}
     const c=b.closest('[data-slot]');if(!c)return;const [kind,i]=c.dataset.slot.split(':'),s=k[kind][+i];
-    if(b.dataset.day){const d=+b.dataset.day;s.days=s.days||[];s.days=s.days.includes(d)?s.days.filter(x=>x!==d):[...s.days,d];b.setAttribute('aria-pressed',s.days.includes(d));save()}
+    if(b.dataset.day){const d=+b.dataset.day;s.days=s.days||[];s.times=s.times||{};if(s.days.includes(d))s.days=s.days.filter(x=>x!==d);else{const src=[1,2,3,4,5,6,0].find(x=>s.days.includes(x)&&s.times[x]?.s);if(!s.times[d]?.s&&src!=null)s.times[d]={...s.times[src]};s.days=[...s.days,d]}save();route()}
+    else if(b.dataset.act==='copyt'){const order=[1,2,3,4,5,6,0].filter(x=>s.days.includes(x)),src=s.times?.[order[0]];if(!src?.s){toast('첫 요일 시간을 먼저 입력해 주세요');return}for(const d of order)s.times[d]={...src};save();route();toast('모든 요일에 같은 시간을 적용함')}
     else if(b.dataset.act==='toggle'){s.active=!s.active;save();route();toast(s.active?'사용으로 바꿈':'중지함 · 시간표와 납입 확인에서 빠짐')}
     else if(b.dataset.act==='del'){if(!b.dataset.armed){b.dataset.armed=1;b.lastChild.textContent='한 번 더 누르면 삭제';return}k[kind].splice(+i,1);save();route();toast('삭제함')}};
 }
@@ -350,12 +369,21 @@ function settings(el){
   $('#bi').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;try{const v=JSON.parse(await f.text());if(v.app!=='myhome'||!v.chores||!v.kids)throw 0;delete v.app;const prev=S;S=v;save();route();toast('백업을 불러옴','실행 취소',()=>{S=prev;save();route()})}catch(x){toast('우리집 백업 파일이 아님')}};
 }
 
+/* ---------- 시간 입력: 숫자만 쳐도 00:00으로 맞춤 ---------- */
+document.addEventListener('input',e=>{const t=e.target;if(!t.classList?.contains('tin'))return;const v=t.value;if(v.includes(':')||/[^\d]/.test(v))return;if(v.length>=3)t.value=v.slice(0,2)+':'+v.slice(2,4)},true);
+document.addEventListener('change',e=>{const t=e.target;if(!t.classList?.contains('tin'))return;const n=normTime(t.value);if(n===null){e.stopImmediatePropagation();toast('시간은 00:00 형식으로 입력해 주세요 (예: 1530)');t.value=t.defaultValue;return}t.value=n},true);
+
 /* ---------- 라우팅 ---------- */
 function nav(){const cur=location.hash.slice(1)||'home';const items=[['home','홈','home'],['chores','가사','spark'],...S.kids.map((k,i)=>['kid-'+i,k.name,'kid']),['settings','설정','set']];
   $('#nav').innerHTML=items.map(([h,l,i])=>`<a href="#${h}"${cur===h?' aria-current="page"':''}>${ic(i)}<span>${esc(l)}</span></a>`).join('')}
 function route(){nav();const cur=location.hash.slice(1)||'home',el=$('#main');el.onclick=null;el.onchange=null;
   const d=new Date();$('#today').textContent=(d.getMonth()+1)+'월 '+d.getDate()+'일 '+WD[d.getDay()]+'요일';
   if(cur==='chores')chores(el);else if(cur.startsWith('kid-'))kid(el,+cur.slice(4));else if(cur==='settings')settings(el);else home(el)}
+function migrate(){for(const k of S.kids)for(const s of [...k.after,...k.aca]){
+  if(!s.times){s.times={};for(const d of s.days||[])s.times[d]={s:s.start||'',e:s.end||''};delete s.start;delete s.end}
+  if(!s.payMode)s.payMode='month';if(s.weeks==null)s.weeks=4;
+  if(s.paid)for(const key of Object.keys(s.paid))if(/^\d{4}-\d{2}$/.test(key)){if(s.payDay){const [y,m]=key.split('-').map(Number);s.paid[monthDue(y,m-1,s.payDay)]=s.paid[key]}delete s.paid[key]}}}
+migrate();
 window.addEventListener('hashchange',()=>{route();window.scrollTo(0,0)});
 route();
 if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
