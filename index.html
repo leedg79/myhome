@@ -115,6 +115,8 @@ input[type=checkbox]{width:22px;height:22px;min-height:0;accent-color:var(--bran
 .sum{display:flex;gap:16px;flex-wrap:wrap;padding:12px 16px;font-size:14px;color:var(--mut)}
 .sum b{color:var(--ink)}
 #msg{position:fixed;left:50%;bottom:calc(80px + env(safe-area-inset-bottom));transform:translate(-50%,8px);background:var(--ink);color:var(--sf);padding:10px 12px 10px 16px;border-radius:12px;font-size:15px;opacity:0;transition:opacity .18s,transform .18s;pointer-events:none;display:flex;align-items:center;gap:12px;max-width:92vw;z-index:9;box-shadow:0 8px 24px rgba(0,0,0,.18)}
+#msg.err{background:var(--red);color:#fff}
+.cl{grid-column:2/-1;font-size:12.5px;font-weight:600;color:var(--red);margin-top:-4px}
 #msg.on{opacity:1;transform:translate(-50%,0);pointer-events:auto}
 #msg button{font:inherit;font-weight:700;background:none;border:0;color:var(--brand);filter:brightness(1.4);cursor:pointer;min-height:32px}
 @media (prefers-reduced-motion:reduce){#msg,.sw,.sw::after{transition:none}}
@@ -164,7 +166,8 @@ const hhmm=m=>pad(Math.floor(m/60))+':'+pad(m%60);
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,5);
 function addUnit(s,n,u){const d=new Date(s+'T00:00:00');if(u==='m'){const day=d.getDate();d.setDate(1);d.setMonth(d.getMonth()+n);const last=new Date(d.getFullYear(),d.getMonth()+1,0).getDate();d.setDate(Math.min(day,last))}else d.setDate(d.getDate()+n*(u==='w'?7:1));return ymd(d)}
 let undoFn=null;
-function toast(t,label,fn){const m=$('#msg');m.firstElementChild.textContent=t;const b=m.lastElementChild;undoFn=fn||null;b.hidden=!fn;b.textContent=label||'';m.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>m.classList.remove('on'),fn?5000:2400)}
+function toast(t,label,fn,err){const m=$('#msg');m.classList.toggle('err',!!err);m.firstElementChild.textContent=t;const b=m.lastElementChild;undoFn=fn||null;b.hidden=!fn;b.textContent=label||'';m.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>m.classList.remove('on'),fn||err?5000:2400)}
+const errToast=t=>toast(t,'',null,true);
 $('#msg button').onclick=()=>{const f=undoFn;undoFn=null;$('#msg').classList.remove('on');f&&f()};
 
 /* ---------- 데이터 ---------- */
@@ -210,6 +213,9 @@ function normTime(v){v=String(v??'').trim();if(!v)return '';let h,mi;const m=v.m
   return h>23||mi>59?null:pad(h)+':'+pad(mi)}
 const tIn=(attrs,val)=>`<input type="text" class="tin" inputmode="numeric" maxlength="5" autocomplete="off" placeholder="00:00" value="${esc(val)}" ${attrs}>`;
 const tOf=(s,d)=>{const x=s.times?.[d];return x&&x.s&&x.e?x:null};
+function clash(k,kind,i,d,x){const a=toMin(x.s),b=toMin(x.e),out=[];
+  for(const [kd,list] of [['after',k.after],['aca',k.aca]])list.forEach((o,j)=>{if(kd===kind&&j===i)return;if(!o.active||!o.days?.includes(+d))return;const y=tOf(o,d);if(!y)return;if(a<toMin(y.e)&&toMin(y.s)<b)out.push(`${o.name||'이름 없음'}(${y.s}~${y.e})`)});
+  return out}
 const slotsOf=k=>[...k.after.map(s=>({...s,kind:'after'})),...k.aca.map(s=>({...s,kind:'aca'}))];
 const unpaid=k=>slotsOf(k).map(s=>({s,p:pay(s)})).filter(x=>x.p&&(x.p.k==='late'||x.p.k==='soon'));
 function dayPlan(k,wd){const out=[];if(k.dismiss[wd])out.push({t:k.dismiss[wd],name:'하교',kind:'dis'});
@@ -317,7 +323,7 @@ function slotCard(k,kind,s,i){const p=pay(s),aca=kind==='aca';
   return `<div class="card slot${s.active?'':' off'}" data-slot="${kind}:${i}"><div class="hd"><b>${esc(s.name||(aca?'학원·과외 ':'방과후 ')+(i+1))}</b><span class="meta">${s.active?'사용 중':'중지'}</span><button class="sw" type="button" role="switch" aria-checked="${!!s.active}" data-act="toggle" aria-label="사용 여부"></button></div>
   <div class="grid"><label class="f full">${aca?'명칭':'이름'}<input data-f="name" value="${esc(s.name)}" placeholder="${aca?'예: ○○수학학원':'예: 방송댄스'}"></label>
   <div class="full"><div class="meta" style="margin-bottom:6px">요일</div><div class="days">${[1,2,3,4,5,6,0].map(d=>`<button type="button" class="dchip" data-day="${d}" aria-pressed="${!!s.days?.includes(d)}">${WD[d]}</button>`).join('')}</div></div>
-  ${s.days?.length?`<div class="full times"><div class="meta" style="margin-bottom:6px">요일별 시간 (예: 1530 → 15:30)</div>${[1,2,3,4,5,6,0].filter(d=>s.days.includes(d)).map(d=>`<div class="trow"><span class="tday">${WD[d]}</span>${tIn(`data-tt="${d}:s" aria-label="${WD[d]}요일 시작"`,s.times?.[d]?.s)}<span class="meta">~</span>${tIn(`data-tt="${d}:e" aria-label="${WD[d]}요일 종료"`,s.times?.[d]?.e)}</div>`).join('')}${s.days.length>1?`<button class="btn sm ghost" type="button" data-act="copyt" style="justify-self:start">첫 요일 시간을 모든 요일에 적용</button>`:''}</div>`:''}
+  ${s.days?.length?`<div class="full times"><div class="meta" style="margin-bottom:6px">요일별 시간 (예: 1530 → 15:30)</div>${[1,2,3,4,5,6,0].filter(d=>s.days.includes(d)).map(d=>`<div class="trow"><span class="tday">${WD[d]}</span>${tIn(`data-tt="${d}:s" aria-label="${WD[d]}요일 시작"`,s.times?.[d]?.s)}<span class="meta">~</span>${tIn(`data-tt="${d}:e" aria-label="${WD[d]}요일 종료"`,s.times?.[d]?.e)}${(()=>{const x=tOf(s,d),c=s.active&&x?clash(k,kind,i,d,x):[];return c.length?`<div class="cl">겹침: ${esc(c.join(', '))}</div>`:''})()}</div>`).join('')}${s.days.length>1?`<button class="btn sm ghost" type="button" data-act="copyt" style="justify-self:start">첫 요일 시간을 모든 요일에 적용</button>`:''}</div>`:''}
   ${aca?`<label class="f full">선생님 연락처<div style="display:flex;gap:6px"><input type="tel" data-f="tel" value="${esc(s.tel)}" placeholder="010-0000-0000" style="flex:1">${s.tel?`<a class="ib" href="tel:${esc(String(s.tel).replace(/[^\d+]/g,''))}" aria-label="전화 걸기" style="width:44px;height:44px">${ic('phone')}</a>`:''}</div></label>`:''}
   <label class="f">수업료(원)<input type="number" data-f="fee" inputmode="numeric" min="0" step="1000" value="${esc(s.fee)}"></label><label class="f">납입 방식<select data-f="payMode"><option value="month"${s.payMode!=='weeks'?' selected':''}>매월 같은 날</option><option value="weeks"${s.payMode==='weeks'?' selected':''}>몇 주마다</option></select></label>
   ${s.payMode==='weeks'?`<label class="f">주기(주)<input type="number" data-f="weeks" inputmode="numeric" min="1" max="12" value="${esc(s.weeks||4)}"></label><label class="f">기준 납입일<input type="date" data-f="anchor" value="${esc(s.anchor)}"></label><div class="full meta" style="margin-top:-6px">최근에 낸 날이나 다음에 낼 날 하나를 넣으면 그 날부터 주기대로 계산됨</div>`:`<label class="f">납입일(매월)<input type="number" data-f="payDay" inputmode="numeric" min="1" max="31" value="${esc(s.payDay)}" placeholder="예: 25"></label>`}
@@ -346,15 +352,18 @@ function kid(el,ki){const k=S.kids[ki];if(!k){location.hash='home';return}const 
   el.onchange=e=>{const t=e.target,c=t.closest('[data-slot]');
     if(t.dataset.note){k.notes[t.dataset.note]=t.value;save();toast('메모 저장함');return}
     if(!c)return;const [kind,i]=c.dataset.slot.split(':'),s=k[kind][+i];
-    if(t.dataset.tt){const [d,w]=t.dataset.tt.split(':');s.times=s.times||{};s.times[d]=s.times[d]||{s:'',e:''};s.times[d][w]=t.value;save();toast('저장함')}
+    if(t.dataset.tt){const [d,w]=t.dataset.tt.split(':');s.times=s.times||{};const cand={s:'',e:'',...s.times[d],[w]:t.value};
+      if(cand.s&&cand.e){if(toMin(cand.e)<=toMin(cand.s)){t.value=t.defaultValue;errToast(`${WD[d]}요일: 종료 시간이 시작 시간보다 늦어야 함`);return}
+        const c=s.active?clash(k,kind,+i,d,cand):[];if(c.length){t.value=t.defaultValue;errToast(`${WD[d]}요일 시간이 겹침 · ${c.join(', ')}`);return}}
+      s.times[d]=cand;t.defaultValue=t.value;save();toast('저장함')}
     else if(t.dataset.f){const f=t.dataset.f;s[f]=['name','memo','tel'].includes(f)?t.value.trim():t.value;if(['payMode','payDay','weeks','anchor'].includes(f))s.since=addUnit(today(),-7,'d');save();if(['name','fee','payDay','tel','payMode','weeks','anchor'].includes(f))route();else toast('저장함')}
     else if(t.dataset.act==='paid'){s.paid=s.paid||{};const due=t.dataset.due;if(t.checked)s.paid[due]=today();else delete s.paid[due];save();route()}};
   el.onclick=e=>{const b=e.target.closest('button');if(!b)return;
     if(b.dataset.edel){if(!b.dataset.armed){b.dataset.armed=1;b.style.color='var(--red)';toast('한 번 더 누르면 삭제');return}k.events=k.events.filter(x=>x.id!==b.dataset.edel);save();route();return}
     const c=b.closest('[data-slot]');if(!c)return;const [kind,i]=c.dataset.slot.split(':'),s=k[kind][+i];
-    if(b.dataset.day){const d=+b.dataset.day;s.days=s.days||[];s.times=s.times||{};if(s.days.includes(d))s.days=s.days.filter(x=>x!==d);else{const src=[1,2,3,4,5,6,0].find(x=>s.days.includes(x)&&s.times[x]?.s);if(!s.times[d]?.s&&src!=null)s.times[d]={...s.times[src]};s.days=[...s.days,d]}save();route()}
-    else if(b.dataset.act==='copyt'){const order=[1,2,3,4,5,6,0].filter(x=>s.days.includes(x)),src=s.times?.[order[0]];if(!src?.s){toast('첫 요일 시간을 먼저 입력해 주세요');return}for(const d of order)s.times[d]={...src};save();route();toast('모든 요일에 같은 시간을 적용함')}
-    else if(b.dataset.act==='toggle'){s.active=!s.active;save();route();toast(s.active?'사용으로 바꿈':'중지함 · 시간표와 납입 확인에서 빠짐')}
+    if(b.dataset.day){const d=+b.dataset.day;s.days=s.days||[];s.times=s.times||{};if(s.days.includes(d))s.days=s.days.filter(x=>x!==d);else{const src=[1,2,3,4,5,6,0].find(x=>s.days.includes(x)&&s.times[x]?.s);let msg='';if(!s.times[d]?.s&&src!=null){const c=s.active?clash(k,kind,+i,d,s.times[src]):[];if(c.length)msg=`${WD[d]}요일은 ${c.join(', ')}와 겹쳐 시간을 비워 둠`;else s.times[d]={...s.times[src]}}s.days=[...s.days,d];save();route();if(msg)errToast(msg);return}save();route()}
+    else if(b.dataset.act==='copyt'){const order=[1,2,3,4,5,6,0].filter(x=>s.days.includes(x)),src=s.times?.[order[0]];if(!src?.s){toast('첫 요일 시간을 먼저 입력해 주세요');return}const skip=[];for(const d of order.slice(1)){const c=s.active?clash(k,kind,+i,d,src):[];if(c.length)skip.push(WD[d]+'('+c.join(', ')+')');else s.times[d]={...src}}save();route();skip.length?errToast('겹쳐서 적용 안 한 요일: '+skip.join(' / ')):toast('모든 요일에 같은 시간을 적용함')}
+    else if(b.dataset.act==='toggle'){s.active=!s.active;save();route();const c=s.active?(s.days||[]).flatMap(d=>{const x=tOf(s,d);const r=x?clash(k,kind,+i,d,x):[];return r.length?[WD[d]+' '+r.join(', ')]:[]}):[];c.length?errToast('사용으로 바꿈 · 시간 겹침: '+c.join(' / ')):toast(s.active?'사용으로 바꿈':'중지함 · 시간표와 납입 확인에서 빠짐')}
     else if(b.dataset.act==='del'){if(!b.dataset.armed){b.dataset.armed=1;b.lastChild.textContent='한 번 더 누르면 삭제';return}k[kind].splice(+i,1);save();route();toast('삭제함')}};
 }
 
